@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AzureMapsMcpFunction/AzureMapsMcpFunction.csproj" />
+    <Folder Name="/src/frontend/">
+      <File Path="src/frontend/package.json" />
+      <File Path="src/frontend/next.config.ts" />
+      <File Path="src/frontend/.env.local.example" />
+    </Folder>
+  </Folder>
+</Solution>
