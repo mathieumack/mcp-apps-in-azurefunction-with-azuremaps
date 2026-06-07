@@ -1,0 +1,14 @@
+{
+    "version": "2.0",
+    "telemetryMode": "OpenTelemetry",
+    "extensions": {
+        "mcp": {
+        "system": {
+            "webhookAuthorizationLevel": "Anonymous"
+        },
+        "serverName": "Azure Maps MCP Server",
+        "serverVersion": "1.0.0",
+        "instructions": "This is an Azure map App that allows you to get a dynamic map with POI."
+        }
+    }
+}

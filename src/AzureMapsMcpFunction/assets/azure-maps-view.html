@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Azure Maps – Paris Points of Interest</title>
+  <link rel="stylesheet"
+        href="https://atlas.microsoft.com/sdk/javascript/mapcontrol/3/atlas.min.css"
+        type="text/css" />
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+    }
+    #map { width: 100%; height: 100%; min-height: 480px; }
+    #loading {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: #1a1a2e; z-index: 100;
+      gap: 12px;
+    }
+    #loading .spinner {
+      width: 40px; height: 40px;
+      border: 4px solid #444; border-top-color: #0078d4;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { margin: 0; font-size: 14px; color: #aaa; }
+    .popup-content { padding: 8px 12px; max-width: 240px; font-size: 13px; }
+    .popup-content strong { display: block; margin-bottom: 4px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="spinner"></div>
+    <p>Loading Azure Maps…</p>
+  </div>
+  <div id="map"></div>
+
+  <script src="https://atlas.microsoft.com/sdk/javascript/mapcontrol/3/atlas.min.js"></script>
+  <script>
+    // ── MCP Apps host protocol ──────────────────────────────────────────────
+    // The MCP Apps host sends tool invocation results to this iframe via
+    // postMessage using the MCP JSON-RPC 2.0 protocol.
+    // Reference: https://github.com/modelcontextprotocol/ext-apps
+
+    function postToHost(method, params) {
+      try { window.parent.postMessage({ jsonrpc: '2.0', method: method, params: params || {} }, '*'); } catch (e) {}
+    }
+
+    function reportSize(h) { postToHost('ui/notifications/size-changed', { height: h || 520 }); }
+    postToHost('ui/notifications/initialized', {});
+    reportSize();
+    window.addEventListener('resize', function () { reportSize(); });
+
+    // ── Initialise the map once we receive tool result data ─────────────────
+    function initMap(data) {
+      var apiKey = data.apiKey || '';
+      var center = data.center || { lat: 48.8566, lon: 2.3522 };
+      var zoom   = data.zoom   || 13;
+      var points = data.points || [];
+
+      document.getElementById('loading').style.display = 'none';
+
+      var map = new atlas.Map('map', {
+        center: [center.lon, center.lat],
+        zoom:   zoom,
+        minZoom: 2,
+        maxZoom: 19,
+        style: 'blank',
+        view: 'Auto',
+        authOptions: {
+          authType: 'subscriptionKey',
+          subscriptionKey: apiKey
+        }
+      });
+
+      map.events.add('ready', function () {
+        // Raster road tiles via Azure Maps Render REST API.
+        // Raster tiles are more reliable inside sandboxed iFrames than vector tiles.
+        var roadTiles = new atlas.layer.TileLayer({
+          tileUrl: 'https://atlas.microsoft.com/map/tile?api-version=2024-04-01' +
+                   '&tilesetId=microsoft.base.road&zoom={z}&x={x}&y={y}' +
+                   '&tileSize=256&subscription-key=' + apiKey,
+          tileSize: 256,
+          opacity: 1
+        });
+        map.layers.add(roadTiles);
+
+        var popup = new atlas.Popup({ pixelOffset: [0, -18], closeButton: true });
+
+        points.forEach(function (p) {
+          var markerHtml =
+            '<div style="display:flex;flex-direction:column;align-items:center;pointer-events:auto;">' +
+            '  <div style="background:#222;color:#fff;padding:2px 6px;border-radius:3px;' +
+            '       font-size:11px;font-weight:600;white-space:nowrap;margin-bottom:2px;' +
+            '       box-shadow:0 1px 2px rgba(0,0,0,.3);">' + p.name + '</div>' +
+            '  <div style="width:14px;height:14px;border-radius:50%;background:#0078d4;' +
+            '       border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);"></div>' +
+            '</div>';
+
+          var marker = new atlas.HtmlMarker({
+            htmlContent: markerHtml,
+            position: [p.lon, p.lat],
+            anchor: 'bottom'
+          });
+
+          map.events.add('click', marker, function () {
+            popup.setOptions({
+              content: '<div class="popup-content"><strong>' + p.name + '</strong>' +
+                       (p.description || '') + '</div>',
+              position: [p.lon, p.lat]
+            });
+            popup.open(map);
+          });
+
+          map.markers.add(marker);
+        });
+
+        // Fit camera to all POIs.
+        if (points.length > 0) {
+          var lons = points.map(function (p) { return p.lon; });
+          var lats = points.map(function (p) { return p.lat; });
+          var bbox = new atlas.data.BoundingBox(
+            [Math.min.apply(null, lons), Math.min.apply(null, lats)],
+            [Math.max.apply(null, lons), Math.max.apply(null, lats)]
+          );
+          map.setCamera({ bounds: bbox, padding: 80, maxZoom: 14 });
+        }
+
+        reportSize(520);
+        setTimeout(function () { map.resize(); }, 100);
+      });
+    }
+
+    // ── MCP Apps tool-result listener ───────────────────────────────────────
+    // The host delivers the tool result as a JSON-RPC notification with method
+    // "ui/notifications/toolResult" (part of the MCP Apps ext-apps protocol):
+    //   { jsonrpc: "2.0", method: "ui/notifications/toolResult",
+    //     params: { result: "<tool-return-value>" } }
+    // Reference: https://github.com/modelcontextprotocol/ext-apps
+    window.addEventListener('message', function (event) {
+      try {
+        var msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (!msg || msg.jsonrpc !== '2.0') return;
+
+        if (msg.method === 'ui/notifications/toolResult' && msg.params && msg.params.result) {
+          var data = typeof msg.params.result === 'string'
+            ? JSON.parse(msg.params.result)
+            : msg.params.result;
+          initMap(data);
+        }
+      } catch (e) {
+        console.warn('MCP Apps message parse error:', e);
+      }
+    });
+
+    // ── Fallback: load from URL hash for direct browser testing ────────────
+    // Usage: open the HTML and append  #apiKey=YOUR_KEY  to the URL
+    (function () {
+      var hash = window.location.hash.slice(1);
+      if (!hash) return;
+      var params = {};
+      hash.split('&').forEach(function (pair) {
+        var kv = pair.split('=');
+        if (kv.length === 2) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1]);
+      });
+      if (params.apiKey) {
+        initMap({
+          apiKey: params.apiKey,
+          center: { lat: 48.8566, lon: 2.3522 },
+          zoom: 13,
+          points: [
+            { name: 'Eiffel Tower',    lat: 48.8584, lon: 2.2945, description: 'Iconic iron lattice tower on the Champ de Mars' },
+            { name: 'Louvre Museum',   lat: 48.8606, lon: 2.3376, description: "World's largest art museum and historic monument" },
+            { name: 'Notre-Dame',      lat: 48.8530, lon: 2.3499, description: 'Medieval Catholic cathedral on the Île de la Cité' },
+            { name: 'Arc de Triomphe', lat: 48.8738, lon: 2.2950, description: 'Monumental arch honouring those who fought for France' },
+            { name: 'Sacré-Cœur',      lat: 48.8867, lon: 2.3431, description: 'Roman Catholic minor basilica atop the Butte Montmartre' },
+            { name: "Musée d'Orsay",   lat: 48.8600, lon: 2.3266, description: 'Museum housed in a former railway station on the Seine' },
+          ]
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
